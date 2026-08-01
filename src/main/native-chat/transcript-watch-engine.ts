@@ -1,5 +1,10 @@
-import { open, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import type { NativeChatMessage, NativeChatTurnLifecycle } from '../../shared/native-chat-types'
+import {
+  isPiTranscriptAgent,
+  readTranscriptWatchAppends,
+  readTranscriptWatchSnapshot
+} from './transcript-watch-pi'
 import {
   readTranscriptFileVersion,
   transcriptFileVersionChanged,
@@ -11,14 +16,13 @@ import {
   type IncrementalTranscriptState
 } from './transcript-incremental-reader'
 import { createTranscriptNativeWatcher } from './transcript-native-watcher'
-import { readNativeChatTranscriptTailFile } from './transcript-tail-reader'
 import { nativeChatTurnLifecycleDecoderForAgent } from './transcript-turn-lifecycle'
 import type {
   NativeChatTranscriptSubscription,
   SubscribeNativeChatTranscriptArgs
 } from './transcript-watch-contract'
 import { createTranscriptWatchScheduler } from './transcript-watch-scheduler'
-
+import { transcriptBoundaryFingerprint } from './transcript-watch-boundary'
 const ROTATION_RETRY_MS = 25
 const MAX_ROTATION_RETRY_MS = 2_000
 let activeWatcherCount = 0
@@ -26,22 +30,6 @@ let activeWatcherCount = 0
 export function getActiveNativeChatWatcherCount(): number {
   return activeWatcherCount
 }
-
-async function boundaryFingerprint(filePath: string, offset: number): Promise<string> {
-  if (offset <= 0) {
-    return ''
-  }
-  const start = Math.max(0, offset - 64)
-  const handle = await open(filePath, 'r')
-  try {
-    const buffer = Buffer.allocUnsafe(offset - start)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
-    return buffer.subarray(0, bytesRead).toString('base64')
-  } finally {
-    await handle.close()
-  }
-}
-
 /**
  * Install the live-tail engine on an already-resolved file path. Returns null
  * when the file doesn't exist yet, so the caller falls back to resolve-polling.
@@ -60,7 +48,9 @@ export async function installTranscriptWatcher(
   }
   const { onAppend, onInitialSnapshot, onReplace, initialLimit } = args
   const decodeLifecycle = nativeChatTurnLifecycleDecoderForAgent(args.agent)
-
+  const piTreeAgent = isPiTranscriptAgent(args.agent)
+  const readSnapshot = (limit: number) =>
+    readTranscriptWatchSnapshot(filePath, limit, decode, decodeLifecycle, piTreeAgent)
   const state: IncrementalTranscriptState = {
     offset: 0,
     pendingChunks: [],
@@ -78,7 +68,7 @@ export async function installTranscriptWatcher(
   let reading = false
   let pendingReadRequested = false
   let rotationRetryCount = 0
-
+  let piLeafId: string | null = null
   function scheduleRotationRetry(): void {
     if (closed) {
       return
@@ -91,30 +81,24 @@ export async function installTranscriptWatcher(
       rotationRetryCount += 1
     }
   }
-
-  async function readAndEmitAppends(): Promise<void> {
-    let lifecycle: NativeChatTurnLifecycle | undefined
-    const remaining = await readIncrementalTranscriptMessages(
-      filePath,
-      state,
-      decode,
-      (messages) => {
-        if (!closed) {
-          onAppend(messages)
-        }
-      },
-      decodeLifecycle ?? undefined,
-      (nextLifecycle) => {
-        lifecycle = nextLifecycle
-      }
-    )
-    if (!closed && (remaining.length > 0 || lifecycle)) {
-      onAppend(remaining, lifecycle)
-    }
+  async function emitAppends(): Promise<void> {
+    piLeafId = (
+      await readTranscriptWatchAppends({
+        filePath,
+        state,
+        decode,
+        decodeLifecycle,
+        piTreeAgent,
+        piLeafId,
+        initialLimit,
+        onAppend,
+        onReplace,
+        isClosed: () => closed
+      })
+    ).leafId
   }
-
   async function finishSuccessfulDrain(startVersion: TranscriptFileVersion): Promise<void> {
-    watchedBoundary = await boundaryFingerprint(filePath, state.offset)
+    watchedBoundary = await transcriptBoundaryFingerprint(filePath, state.offset)
     const completedVersion = await readTranscriptFileVersion(filePath)
     if (transcriptFileVersionChanged(completedVersion, startVersion)) {
       // Why: a write racing this drain needs another pass even when the reader
@@ -136,7 +120,7 @@ export async function installTranscriptWatcher(
 
   async function drainOnce(): Promise<void> {
     const current = await readTranscriptFileVersion(filePath)
-    const currentBoundary = await boundaryFingerprint(filePath, state.offset)
+    const currentBoundary = await transcriptBoundaryFingerprint(filePath, state.offset)
     if (closed) {
       return
     }
@@ -157,19 +141,11 @@ export async function installTranscriptWatcher(
     if (contentReplaced) {
       resetIncrementalTranscriptState(state)
     }
-
     const replacementSnapshot =
       // Why: 0 is a valid window — an explicit undefined check keeps an empty
       // snapshot empty instead of falling back to an unbounded incremental read.
       contentReplaced && !initialDrain && onReplace && initialLimit !== undefined
-        ? await readNativeChatTranscriptTailFile(
-            filePath,
-            initialLimit,
-            decode,
-            false,
-            undefined,
-            decodeLifecycle
-          )
+        ? await readSnapshot(initialLimit)
         : null
     if (closed) {
       return
@@ -177,27 +153,23 @@ export async function installTranscriptWatcher(
     if (replacementSnapshot && onReplace) {
       state.offset = replacementSnapshot.consumedTo
       state.pendingStart = state.offset
+      if (piTreeAgent) {
+        piLeafId = replacementSnapshot.leafId ?? null
+      }
       onReplace(
         replacementSnapshot.messages,
         replacementSnapshot.hasMore,
         replacementSnapshot.beforeOffset,
         replacementSnapshot.lifecycle
       )
-      await readAndEmitAppends()
+      await emitAppends()
       await finishSuccessfulDrain(current)
       return
     }
 
     const initialSnapshot =
       initialDrain && onInitialSnapshot && initialLimit !== undefined
-        ? await readNativeChatTranscriptTailFile(
-            filePath,
-            initialLimit,
-            decode,
-            false,
-            undefined,
-            decodeLifecycle
-          )
+        ? await readSnapshot(initialLimit)
         : null
     if (closed) {
       return
@@ -207,6 +179,9 @@ export async function installTranscriptWatcher(
       if (initialSnapshot) {
         state.offset = initialSnapshot.consumedTo
         state.pendingStart = state.offset
+        if (piTreeAgent) {
+          piLeafId = initialSnapshot.leafId ?? null
+        }
         onInitialSnapshot(
           initialSnapshot.messages,
           initialSnapshot.hasMore,
@@ -214,7 +189,7 @@ export async function installTranscriptWatcher(
           undefined,
           initialSnapshot.lifecycle
         )
-        await readAndEmitAppends()
+        await emitAppends()
       } else {
         let lifecycle: NativeChatTurnLifecycle | undefined
         const messages = await readIncrementalTranscriptMessages(
@@ -234,7 +209,7 @@ export async function installTranscriptWatcher(
       }
     } else {
       initialDrain = false
-      await readAndEmitAppends()
+      await emitAppends()
     }
     await finishSuccessfulDrain(current)
   }

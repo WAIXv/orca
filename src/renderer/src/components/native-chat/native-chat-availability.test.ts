@@ -102,6 +102,33 @@ describe('canToggleNativeChat', () => {
     ).toBe(true)
   })
 
+  it.each(['pi', 'omp'] as const)(
+    'rejects Model-A SSH %s when its transcript is remote-only',
+    (agent) => {
+      expect(
+        canToggleNativeChat({
+          experimentalNativeChatEnabled: true,
+          contentType: 'terminal',
+          launchAgent: agent,
+          nativeChatTranscriptIsLocalReadable: false
+        })
+      ).toBe(false)
+    }
+  )
+
+  it('accepts local Pi/OMP transcripts', () => {
+    for (const agent of ['pi', 'omp'] as const) {
+      expect(
+        canToggleNativeChat({
+          experimentalNativeChatEnabled: true,
+          contentType: 'terminal',
+          launchAgent: agent,
+          nativeChatTranscriptIsLocalReadable: true
+        })
+      ).toBe(true)
+    }
+  })
+
   it('rejects an unsupported agent detected live (Gemini)', () => {
     expect(
       canToggleNativeChat({

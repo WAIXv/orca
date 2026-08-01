@@ -9,6 +9,7 @@ import {
   findGrokChatHistoryBySessionId,
   resolveGrokSessionsDir
 } from '../../shared/grok-session-paths'
+import { normalizeAgentSessionsDir } from '../ai-vault/session-scanner-values'
 
 // Why: these mirror the path constants in ai-vault/session-scanner.ts. Reads
 // run in the main process against the runtime's own home directory; over SSH
@@ -45,6 +46,10 @@ export type ResolveSessionFileOptions = {
   codexSessionsDirs?: string[]
   /** Override the Grok sessions root (`~/.grok/sessions`). */
   grokSessionsDir?: string
+  /** Override the Pi sessions root (tests / isolated scans). */
+  piSessionsDir?: string
+  /** Override the OMP sessions root (tests / isolated scans). */
+  ompSessionsDir?: string
   /** Authoritative transcript path reported by the agent hook
    *  (`providerSession.transcriptPath`). When set and the file exists, it is used
    *  directly — recent Claude Code names the transcript with a UUID that differs
@@ -94,6 +99,13 @@ export async function resolveSessionFilePath(
   if (transcriptAgent === 'grok') {
     return resolveGrokSessionFile(trimmedId, options.grokSessionsDir ?? grokSessionsDir())
   }
+  if (transcriptAgent === 'pi' || transcriptAgent === 'omp') {
+    return resolvePiSessionFile(
+      trimmedId,
+      transcriptAgent,
+      transcriptAgent === 'pi' ? options.piSessionsDir : options.ompSessionsDir
+    )
+  }
   return null
 }
 
@@ -142,4 +154,52 @@ async function resolveGrokSessionFile(
   // lookup instead of blocking, then repeating, a recursive full-tree scan.
   const history = await findGrokChatHistoryBySessionId(sessionsDir, sessionId)
   return history
+}
+
+// ─── Pi / OMP session file resolution ────────────────────────────────────
+
+/**
+ * Pi (and OMP) sessions live under `~/.pi/agent/sessions/<project>/<id>.jsonl`
+ * (or `~/.omp/agent/sessions/...` for OMP). The session file name embeds the
+ * session UUID: `<timestamp>_<uuid>.jsonl`. We glob the sessions directory for
+ * files whose name ends with `<uuid>.jsonl`.
+ *
+ * Pi and OMP each have their own override env var (PI_CODING_AGENT_DIR /
+ * OMP_CODING_AGENT_DIR) — mirrors session-scanner-source-discovery.ts, which
+ * already resolves these same two roots for ai-vault scanning.
+ */
+function piSessionsDir(piKind: 'pi' | 'omp', override?: string): string {
+  const configuredDir = override?.trim()
+  const homeDirName = piKind === 'omp' ? '.omp' : '.pi'
+  // Both binaries read PI_CODING_AGENT_DIR; retain the scanner's OMP-specific
+  // variable as a compatibility fallback for older external launches.
+  const configuredEnvDir =
+    process.env.PI_CODING_AGENT_DIR?.trim() || process.env.OMP_CODING_AGENT_DIR?.trim()
+  return normalizeAgentSessionsDir(
+    configuredDir || configuredEnvDir || join(homedir(), homeDirName, 'agent', 'sessions'),
+    homeDirName
+  )
+}
+
+async function resolvePiSessionFile(
+  sessionId: string,
+  piKind: 'pi' | 'omp',
+  sessionsDirOverride?: string
+): Promise<string | null> {
+  const sessionsDir = piSessionsDir(piKind, sessionsDirOverride)
+  if (!existsSync(sessionsDir)) {
+    return null
+  }
+
+  // Pi session files are named `<timestamp>_<uuid>.jsonl`.
+  // Glob for files matching `*_<sessionId>.jsonl` across all project subdirs.
+  const files = await walkSessionFiles(sessionsDir, piKind, [], {
+    extensions: new Set(['.jsonl']),
+    filePredicate: (path) => {
+      const name = basename(path, extname(path))
+      // Match either exact id or `<ts>_<id>` pattern.
+      return name === sessionId || name.endsWith(`_${sessionId}`)
+    }
+  })
+  return files[0] ?? null
 }

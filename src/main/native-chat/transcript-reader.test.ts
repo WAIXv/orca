@@ -187,7 +187,11 @@ describe('readNativeChatTranscript (claude)', () => {
     if (!('messages' in result)) {
       throw new Error('expected messages')
     }
-    expect(result.messages[0].blocks[0]).toEqual({ type: 'text', text: 'pondering' })
+    expect(result.messages[0].blocks[0]).toEqual({
+      type: 'text',
+      text: 'pondering',
+      isReasoning: true
+    })
   })
 })
 
@@ -256,7 +260,179 @@ describe('readNativeChatTranscript (codex)', () => {
     expect(toolResult?.blocks[0]).toEqual({ type: 'tool-result', output: 'build ok' })
 
     const reasoning = result.messages.find((m) => m.role === 'reasoning')
-    expect(reasoning?.blocks[0]).toEqual({ type: 'text', text: 'I will run it' })
+    expect(reasoning?.blocks[0]).toEqual({
+      type: 'text',
+      text: 'I will run it',
+      isReasoning: true
+    })
+  })
+})
+
+describe('readNativeChatTranscript (pi)', () => {
+  it('reads a full turn — user, assistant tool-call, tool result, final reply', async () => {
+    const filePath = await writeFixture('orca-native-chat-pi-', [
+      { type: 'session', id: 'hdr', version: 1 },
+      {
+        type: 'message',
+        id: 'm1',
+        timestamp: '2026-06-01T10:00:00.000Z',
+        message: { role: 'user', content: 'List the files' }
+      },
+      {
+        type: 'message',
+        id: 'm2',
+        timestamp: '2026-06-01T10:00:01.000Z',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command: 'ls' } }]
+        }
+      },
+      {
+        type: 'message',
+        id: 'm3',
+        timestamp: '2026-06-01T10:00:02.000Z',
+        message: {
+          role: 'toolResult',
+          toolCallId: 'call-1',
+          content: [{ type: 'text', text: 'a.ts\nb.ts' }]
+        }
+      },
+      {
+        type: 'message',
+        id: 'm4',
+        timestamp: '2026-06-01T10:00:03.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Found two files.' }] }
+      }
+    ])
+
+    const result = await readNativeChatTranscript('pi', 'pi-sess', { filePath })
+    if (!('messages' in result)) {
+      throw new Error('expected messages, got error')
+    }
+
+    expect(result.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant'])
+    expect(result.messages[1]?.blocks[0]).toEqual({
+      type: 'tool-call',
+      name: 'bash',
+      input: { command: 'ls' }
+    })
+    expect(result.messages[2]?.blocks[0]).toEqual({
+      type: 'tool-result',
+      output: 'a.ts\nb.ts'
+    })
+    expect(result.messages[3]?.blocks[0]).toEqual({ type: 'text', text: 'Found two files.' })
+  })
+
+  it('projects the active parentId branch instead of abandoned siblings', async () => {
+    const filePath = await writeFixture('orca-native-chat-pi-branch-', [
+      { type: 'session', id: 'hdr', version: 3 },
+      {
+        type: 'message',
+        id: 'u1',
+        parentId: null,
+        message: { role: 'user', content: 'choose a branch' }
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'u1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'old answer' }] }
+      },
+      {
+        type: 'message',
+        id: 'a2',
+        parentId: 'a1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'abandoned' }] }
+      },
+      {
+        type: 'message',
+        id: 'a3',
+        parentId: 'u1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'current answer' }] }
+      },
+      {
+        type: 'message',
+        id: 'a4',
+        parentId: 'a3',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'current follow-up' }] }
+      }
+    ])
+
+    const result = await readNativeChatTranscript('pi', 'pi-sess', { filePath })
+    if (!('messages' in result)) {
+      throw new Error('expected messages')
+    }
+    expect(result.messages.map((message) => message.id)).toEqual(['u1', 'a3', 'a4'])
+    expect(result.messages.map((message) => message.blocks[0])).toEqual([
+      { type: 'text', text: 'choose a branch' },
+      { type: 'text', text: 'current answer' },
+      { type: 'text', text: 'current follow-up' }
+    ])
+  })
+
+  it('uses the active branch for OMP tail pagination', async () => {
+    const filePath = await writeFixture('orca-native-chat-omp-branch-', [
+      { type: 'session', id: 'hdr', version: 3 },
+      {
+        type: 'message',
+        id: 'u1',
+        parentId: null,
+        message: { role: 'user', content: 'start' }
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'u1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'old' }] }
+      },
+      {
+        type: 'message',
+        id: 'a2',
+        parentId: 'u1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'new' }] }
+      },
+      {
+        type: 'message',
+        id: 'a3',
+        parentId: 'a2',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'latest' }] }
+      }
+    ])
+
+    const page = await readNativeChatTranscriptTail({
+      agent: 'omp',
+      sessionId: 'omp-sess',
+      filePath,
+      limit: 1
+    })
+    expect(page).toMatchObject({
+      messages: [{ id: 'a3' }],
+      hasMore: true
+    })
+    if ('messages' in page && 'beforeOffset' in page) {
+      const older = await readNativeChatTranscriptTail({
+        agent: 'omp',
+        sessionId: 'omp-sess',
+        filePath,
+        limit: 2,
+        beforeOffset: page.beforeOffset
+      })
+      expect(older).toMatchObject({ messages: [{ id: 'u1' }, { id: 'a2' }], hasMore: false })
+    }
+  })
+
+  it('reads OMP sessions through the same pi decoder', async () => {
+    const filePath = await writeFixture('orca-native-chat-omp-', [
+      {
+        type: 'message',
+        id: 'm1',
+        message: { role: 'user', content: 'hi' }
+      }
+    ])
+
+    await expect(readNativeChatTranscript('omp', 'omp-sess', { filePath })).resolves.toMatchObject({
+      messages: [{ id: 'm1', role: 'user', blocks: [{ type: 'text', text: 'hi' }] }]
+    })
   })
 })
 

@@ -22,6 +22,16 @@ describe('native chat agent picker profiles', () => {
       groupedSlash: true,
       skillSourceOwner: 'grok'
     })
+    expect(getNativeChatAgentProfile('pi')).toMatchObject({
+      skillPrefix: '/',
+      groupedSlash: true,
+      skillSourceOwner: 'pi'
+    })
+    expect(getNativeChatAgentProfile('omp')).toMatchObject({
+      skillPrefix: '/',
+      groupedSlash: true,
+      skillSourceOwner: 'omp'
+    })
   })
 
   it('does not grant custom or unverified agents a skill grammar', () => {

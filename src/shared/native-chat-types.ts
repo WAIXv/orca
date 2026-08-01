@@ -27,10 +27,12 @@ export const NATIVE_CHAT_SOURCE_PRIORITY: Record<NativeChatSource, number> = {
 export const NATIVE_CHAT_ROLES = ['user', 'assistant', 'tool', 'reasoning', 'system'] as const
 export type NativeChatRole = (typeof NATIVE_CHAT_ROLES)[number]
 
-/** Plain prose / markdown. The assistant body, a user prompt, reasoning text. */
+/** Plain prose / markdown. The assistant body, a user prompt, or reasoning text. */
 export type NativeChatTextBlock = {
   type: 'text'
   text: string
+  /** Distinguishes model reasoning from user-visible assistant prose. */
+  isReasoning?: true
 }
 
 /** A tool invocation by the agent. `input` is the (already-serialized) tool
@@ -121,6 +123,10 @@ export type NativeChatSession = {
 
 export function isTextBlock(block: NativeChatBlock): block is NativeChatTextBlock {
   return block.type === 'text'
+}
+
+export function isReasoningTextBlock(block: NativeChatBlock): block is NativeChatTextBlock {
+  return block.type === 'text' && block.isReasoning === true
 }
 
 export function isToolCallBlock(block: NativeChatBlock): block is NativeChatToolCallBlock {

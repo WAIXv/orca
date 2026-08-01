@@ -60,7 +60,7 @@ function codexResponseItem(
     return {
       id,
       role: 'reasoning',
-      blocks: [{ type: 'text', text }],
+      blocks: [{ type: 'text', text, isReasoning: true }],
       timestamp,
       source: 'transcript'
     }

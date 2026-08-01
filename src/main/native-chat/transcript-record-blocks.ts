@@ -75,9 +75,8 @@ function claudeContentBlock(record: Record<string, unknown>): NativeChatBlock | 
       return text ? { type: 'text', text } : null
     }
     case 'thinking': {
-      // Reasoning surfaces as a text block; the message role marks it as reasoning.
       const text = extractString(record.thinking) ?? extractString(record.text)
-      return text ? { type: 'text', text } : null
+      return text ? { type: 'text', text, isReasoning: true } : null
     }
     case 'tool_use': {
       const name = extractString(record.name) ?? 'tool'

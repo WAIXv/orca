@@ -145,6 +145,8 @@ function MessageRow({
   const isUser = message.role === 'user'
   const isReasoning = message.role === 'reasoning'
   const isSystem = message.role === 'system'
+  const activityFirst =
+    tools.length > 0 && message.blocks[0] !== undefined && tools.includes(message.blocks[0])
 
   const scrollToTop = useCallback(() => {
     if (rowRef.current) {
@@ -218,6 +220,7 @@ function MessageRow({
           className="absolute -top-8 right-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
         />
       ) : null}
+      {activityFirst ? <NativeChatToolRun blocks={tools} expandSignal={expandSignal} /> : null}
       <ImageAttachmentRefs blocks={prose} />
       {markdown ? (
         <CommentMarkdown
@@ -228,7 +231,9 @@ function MessageRow({
           allowFileUriLinks={allowFileUriLinks}
         />
       ) : null}
-      {tools.length > 0 ? <NativeChatToolRun blocks={tools} expandSignal={expandSignal} /> : null}
+      {!activityFirst && tools.length > 0 ? (
+        <NativeChatToolRun blocks={tools} expandSignal={expandSignal} />
+      ) : null}
     </div>
   )
 }

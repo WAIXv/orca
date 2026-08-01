@@ -9,9 +9,11 @@ import { resolveSessionFilePath, type ResolveSessionFileOptions } from './sessio
 import {
   decodeClaudeTranscriptLine,
   decodeCodexTranscriptLine,
-  decodeGrokTranscriptLine
+  decodeGrokTranscriptLine,
+  decodePiTranscriptLine
 } from './transcript-line-decoders'
 import { transcriptFallbackId } from './transcript-fallback-id'
+import { readPiTranscriptSnapshot } from './transcript-pi-tree'
 import {
   nativeChatTurnLifecycleDecoderForAgent,
   type NativeChatTurnLifecycleDecoder
@@ -32,6 +34,9 @@ export function nativeChatLineDecoderForAgent(agent: AgentType): NativeChatLineD
   }
   if (transcriptAgent === 'grok') {
     return decodeGrokTranscriptLine
+  }
+  if (transcriptAgent === 'pi' || transcriptAgent === 'omp') {
+    return decodePiTranscriptLine
   }
   return null
 }
@@ -222,6 +227,15 @@ export async function readNativeChatTranscriptTail(
     return { error: 'Transcript unavailable', notFound: true }
   }
   try {
+    const transcriptAgent = resolveNativeChatTranscriptAgent(args.agent)
+    if (transcriptAgent === 'pi' || transcriptAgent === 'omp') {
+      const snapshot = await readPiTranscriptSnapshot(filePath, args.limit, args.beforeOffset)
+      return {
+        messages: snapshot.messages,
+        hasMore: snapshot.hasMore,
+        beforeOffset: snapshot.beforeOffset
+      }
+    }
     const result = await readNativeChatTranscriptTailFile(
       filePath,
       args.limit,

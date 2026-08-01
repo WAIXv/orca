@@ -185,6 +185,43 @@ describe('resolveSessionFilePath', () => {
     }
   })
 
+  it('resolves a Pi session file under PI_CODING_AGENT_DIR', async () => {
+    const root = await makeRoot('orca-native-chat-resolve-pi-')
+    const sessionDir = join(root, 'agent', 'sessions', '--repo--work')
+    await mkdir(sessionDir, { recursive: true })
+    const target = join(sessionDir, '1783675302563_sess-pi-1.jsonl')
+    await writeFile(target, '{}\n')
+
+    const previous = process.env.PI_CODING_AGENT_DIR
+    process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
+    try {
+      await expect(resolveSessionFilePath('pi', 'sess-pi-1')).resolves.toBe(target)
+    } finally {
+      restoreEnv('PI_CODING_AGENT_DIR', previous)
+    }
+  })
+
+  it('resolves an OMP session file under PI_CODING_AGENT_DIR', async () => {
+    // Pi and OMP binaries both read PI_CODING_AGENT_DIR; the default home
+    // suffix differs, but a configured root is the authoritative location.
+    const ompRoot = await makeRoot('orca-native-chat-resolve-omp-')
+    const ompSessionDir = join(ompRoot, 'agent', 'sessions', '--repo--work')
+    await mkdir(ompSessionDir, { recursive: true })
+    const target = join(ompSessionDir, '1783675302563_sess-omp-1.jsonl')
+    await writeFile(target, '{}\n')
+
+    const previousPi = process.env.PI_CODING_AGENT_DIR
+    const previousOmp = process.env.OMP_CODING_AGENT_DIR
+    process.env.PI_CODING_AGENT_DIR = join(ompRoot, 'agent')
+    delete process.env.OMP_CODING_AGENT_DIR
+    try {
+      await expect(resolveSessionFilePath('omp', 'sess-omp-1')).resolves.toBe(target)
+    } finally {
+      restoreEnv('PI_CODING_AGENT_DIR', previousPi)
+      restoreEnv('OMP_CODING_AGENT_DIR', previousOmp)
+    }
+  })
+
   it('returns null when no transcript matches', async () => {
     const root = await makeRoot('orca-native-chat-resolve-missing-')
     const claudeProjectsDir = join(root, 'claude-projects')

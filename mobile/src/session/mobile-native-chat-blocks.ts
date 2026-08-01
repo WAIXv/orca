@@ -1,5 +1,6 @@
 export {
   isImageRefBlock,
+  isReasoningTextBlock,
   isTextBlock,
   NATIVE_CHAT_SOURCE_PRIORITY
 } from '../../../src/shared/native-chat-types'

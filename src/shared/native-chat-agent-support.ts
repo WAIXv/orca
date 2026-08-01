@@ -1,11 +1,13 @@
-export type NativeChatTranscriptAgent = 'claude' | 'codex' | 'grok'
+export type NativeChatTranscriptAgent = 'claude' | 'codex' | 'grok' | 'pi' | 'omp'
 
 /** Agents whose transcripts the native chat view can parse and render. */
 export const NATIVE_CHAT_SUPPORTED_AGENTS: ReadonlySet<string> = new Set([
   'claude',
   'openclaude',
   'codex',
-  'grok'
+  'grok',
+  'pi',
+  'omp'
 ])
 
 export function isNativeChatSupportedAgent(agent: string | null | undefined): boolean {
@@ -33,5 +35,13 @@ export function resolveNativeChatTranscriptAgent(
   if (agent === 'codex' || agent === 'grok') {
     return agent
   }
+  // Pi and OMP share the same session JSONL format (~/.pi/agent vs ~/.omp/agent).
+  if (agent === 'pi' || agent === 'omp') {
+    return agent
+  }
   return null
+}
+
+export function nativeChatAgentRequiresLocalTranscript(agent: string | null | undefined): boolean {
+  return agent === 'grok' || agent === 'pi' || agent === 'omp'
 }

@@ -38,6 +38,33 @@ describe('foldToolMessages', () => {
     expect(folded[0]?.blocks).toHaveLength(3)
   })
 
+  it('merges consecutive reasoning/tool activity into one assistant run', () => {
+    const folded = foldToolMessages([
+      msg({
+        id: 'a1',
+        role: 'assistant',
+        blocks: [
+          { type: 'text', text: 'thinking', isReasoning: true },
+          { type: 'tool-call', name: 'Read', input: {} }
+        ]
+      }),
+      msg({ id: 'r1', role: 'tool', blocks: [{ type: 'tool-result', output: 'one' }] }),
+      msg({
+        id: 'a2',
+        role: 'assistant',
+        blocks: [
+          { type: 'text', text: 'more thinking', isReasoning: true },
+          { type: 'tool-call', name: 'Edit', input: {} }
+        ]
+      }),
+      msg({ id: 'r2', role: 'tool', blocks: [{ type: 'tool-result', output: 'two' }] }),
+      msg({ id: 'a3', role: 'assistant', blocks: [{ type: 'text', text: 'final answer' }] })
+    ])
+    expect(folded.map((message) => message.id)).toEqual(['a1', 'a3'])
+    expect(folded[0]?.blocks).toHaveLength(6)
+    expect(folded[1]?.blocks).toEqual([{ type: 'text', text: 'final answer' }])
+  })
+
   it('leaves an orphan tool message standalone when no assistant precedes it', () => {
     const folded = foldToolMessages([
       msg({ id: 'u', role: 'user', blocks: [{ type: 'text', text: 'hi' }] }),
@@ -65,12 +92,14 @@ describe('foldToolMessages', () => {
 describe('splitNativeChatBlocks', () => {
   it('separates prose from tool blocks', () => {
     const { prose, tools } = splitNativeChatBlocks([
-      { type: 'text', text: 'hi' },
+      { type: 'text', text: 'thinking', isReasoning: true },
+      { type: 'text', text: 'answer' },
       { type: 'tool-call', name: 'Bash', input: {} },
       { type: 'tool-result', output: 'ok' },
       { type: 'image-ref', path: '/x.png' }
     ])
     expect(prose.map((b) => b.type)).toEqual(['text', 'image-ref'])
-    expect(tools.map((b) => b.type)).toEqual(['tool-call', 'tool-result'])
+    expect(tools.map((b) => b.type)).toEqual(['text', 'tool-call', 'tool-result'])
+    expect(tools[0]).toMatchObject({ type: 'text', isReasoning: true })
   })
 })

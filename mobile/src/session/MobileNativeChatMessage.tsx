@@ -7,6 +7,7 @@ import { MobileMarkdown } from '../components/MobileMarkdown'
 import { colors } from '../theme/mobile-theme'
 import {
   isImageRefBlock,
+  isReasoningTextBlock,
   isTextBlock,
   pairToolBlocks,
   splitNativeChatBlocks,
@@ -189,16 +190,19 @@ function Prose({
 function ToolRun({
   blocks,
   defaultExpanded,
+  fontScale,
   trailing,
   onOpenFile
 }: {
   blocks: NativeChatBlock[]
   defaultExpanded: boolean
+  fontScale: number
   trailing?: React.ReactNode
   onOpenFile?: (relativePath: string) => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(defaultExpanded)
   const pairs = pairToolBlocks(blocks, MAX_VISIBLE_TOOL_PAIRS)
+  const reasoning = blocks.filter(isReasoningTextBlock)
   const diffLineLimit = Math.max(1, Math.floor(MAX_TOOL_RUN_DIFF_ROWS / (pairs.length * 2 || 1)))
   let callCount = 0
   for (const block of blocks) {
@@ -206,7 +210,8 @@ function ToolRun({
       callCount++
     }
   }
-  callCount ||= pairs.length
+  callCount ||= pairs.filter((pair) => pair.call !== undefined).length
+  const activityCount = callCount || pairs.length
   const summary = summarizeToolRun(blocks)
   return (
     <View style={styles.toolRun}>
@@ -217,15 +222,23 @@ function ToolRun({
           ) : (
             <SquareChevronRight size={15} color={colors.textMuted} strokeWidth={2} />
           )}
-          <Text style={styles.toolRunCount}>{callCount}×</Text>
+          {activityCount > 0 ? <Text style={styles.toolRunCount}>{activityCount}×</Text> : null}
           <Text style={styles.toolRunLabel} numberOfLines={1}>
-            {summary || `${callCount} tool ${callCount === 1 ? 'call' : 'calls'}`}
+            {summary ||
+              (activityCount > 0
+                ? `${activityCount} tool ${activityCount === 1 ? 'call' : 'calls'}`
+                : 'Thinking')}
           </Text>
         </Pressable>
         {trailing}
       </View>
       {open ? (
         <View style={styles.toolRunBody}>
+          {reasoning.map((block, index) => (
+            <View key={`reasoning-${index}`} style={styles.reasoning}>
+              <MobileMarkdown content={block.text} textScale={1.25 * fontScale} />
+            </View>
+          ))}
           {pairs.map((pair, i) => (
             <ToolLine
               key={i}
@@ -235,8 +248,8 @@ function ToolRun({
               onOpenFile={onOpenFile}
             />
           ))}
-          {callCount > pairs.length ? (
-            <Text style={styles.toolPreview}>… {callCount - pairs.length} more tool calls</Text>
+          {activityCount > pairs.length ? (
+            <Text style={styles.toolPreview}>… {activityCount - pairs.length} more tool calls</Text>
           ) : null}
         </View>
       ) : null}
@@ -315,6 +328,8 @@ function MobileNativeChatMessageImpl({
   // tool calls fold into a collapsible run beneath. The user's own messages get
   // an inverted (filled accent) bubble so they stand apart from agent prose.
   const { prose, tools } = splitNativeChatBlocks(message.blocks)
+  const activityFirst =
+    tools.length > 0 && message.blocks[0] !== undefined && tools.includes(message.blocks[0])
 
   const handleCopy = (): void => {
     const text = nativeChatMessageText(message.blocks)
@@ -355,6 +370,16 @@ function MobileNativeChatMessageImpl({
           copied && styles.copied
         ]}
       >
+        {activityFirst && tools.length > 0 ? (
+          <ToolRun
+            key={toolsExpanded ? 'expanded' : 'collapsed'}
+            blocks={tools}
+            defaultExpanded={toolsExpanded}
+            fontScale={fontScale}
+            trailing={controls}
+            onOpenFile={onOpenFile}
+          />
+        ) : null}
         {prose.map((block, index) => (
           <Prose
             key={index}
@@ -364,17 +389,18 @@ function MobileNativeChatMessageImpl({
             onOpenFile={onOpenFile}
           />
         ))}
-        {tools.length > 0 ? (
+        {!activityFirst && tools.length > 0 ? (
           <ToolRun
             // Why: a global toggle intentionally resets all per-run/per-line
             // overrides in one remount, avoiding an effect-driven second render.
             key={toolsExpanded ? 'expanded' : 'collapsed'}
             blocks={tools}
             defaultExpanded={toolsExpanded}
+            fontScale={fontScale}
             trailing={controls}
             onOpenFile={onOpenFile}
           />
-        ) : controls ? (
+        ) : tools.length === 0 && controls ? (
           <View style={styles.controlsRow}>{controls}</View>
         ) : null}
       </View>

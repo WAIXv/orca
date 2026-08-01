@@ -1,4 +1,5 @@
 import {
+  isReasoningTextBlock,
   isToolCallBlock,
   isToolResultBlock,
   type NativeChatBlock,
@@ -7,30 +8,52 @@ import {
   type NativeChatToolResultBlock
 } from './native-chat-types'
 
-function isToolOnlyMessage(message: NativeChatMessage): boolean {
-  return (
-    message.blocks.length > 0 &&
-    message.blocks.every((block) => isToolCallBlock(block) || isToolResultBlock(block))
-  )
+function isActivityBlock(block: NativeChatBlock): boolean {
+  return isReasoningTextBlock(block) || isToolCallBlock(block) || isToolResultBlock(block)
 }
 
-/** Fold consecutive tool-only messages into their preceding assistant turn. */
+function isActivityOnlyMessage(message: NativeChatMessage): boolean {
+  return message.blocks.length > 0 && message.blocks.every(isActivityBlock)
+}
+
+function hasActivity(message: NativeChatMessage): boolean {
+  return message.blocks.some(isActivityBlock)
+}
+
+function canCarryActivity(role: NativeChatMessage['role']): boolean {
+  return role === 'assistant' || role === 'reasoning'
+}
+
+/** Fold consecutive reasoning/tool activity into the assistant turn that owns it. */
 export function foldToolMessages(messages: readonly NativeChatMessage[]): NativeChatMessage[] {
   const output: NativeChatMessage[] = []
   let mutableAssistantIndex = -1
   for (const message of messages) {
     const previous = output.at(-1)
-    if (isToolOnlyMessage(message) && previous?.role === 'assistant') {
+    const activity = message.blocks.filter(isActivityBlock)
+    const prose = message.blocks.filter((block) => !isActivityBlock(block))
+    const previousCanCarry = previous !== undefined && canCarryActivity(previous.role)
+    const mergeActivity =
+      activity.length > 0 &&
+      previousCanCarry &&
+      (message.role === 'tool' || isActivityOnlyMessage(message) || hasActivity(previous!))
+
+    if (mergeActivity) {
       const index = output.length - 1
       if (mutableAssistantIndex !== index) {
-        output[index] = { ...previous, blocks: [...previous.blocks] }
+        output[index] = { ...previous!, blocks: [...previous!.blocks] }
         mutableAssistantIndex = index
       }
-      output[index]!.blocks.push(...message.blocks)
-    } else {
-      output.push(message)
-      mutableAssistantIndex = -1
+      output[index]!.blocks.push(...activity)
+      if (prose.length > 0) {
+        output.push({ ...message, blocks: prose })
+        mutableAssistantIndex = -1
+      }
+      continue
     }
+
+    output.push(message)
+    mutableAssistantIndex = -1
   }
   return output
 }
@@ -83,7 +106,7 @@ export function splitNativeChatBlocks(blocks: readonly NativeChatBlock[]): {
   const prose: NativeChatBlock[] = []
   const tools: NativeChatBlock[] = []
   for (const block of blocks) {
-    if (isToolCallBlock(block) || isToolResultBlock(block)) {
+    if (isReasoningTextBlock(block) || isToolCallBlock(block) || isToolResultBlock(block)) {
       tools.push(block)
     } else {
       prose.push(block)

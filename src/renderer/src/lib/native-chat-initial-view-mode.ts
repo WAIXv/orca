@@ -1,5 +1,8 @@
 import type { GlobalSettings, Tab, TuiAgent } from '../../../shared/types'
-import { isNativeChatSupportedAgent } from '@/lib/native-chat-supported-agent'
+import {
+  nativeChatAgentRequiresLocalTranscript,
+  isNativeChatSupportedAgent
+} from '@/lib/native-chat-supported-agent'
 
 export type NativeChatLaunchPromptDelivery = 'auto-submit' | 'draft' | 'submit-after-ready'
 
@@ -24,7 +27,10 @@ export function decideInitialAgentTabViewMode(args: {
   if (!isNativeChatSupportedAgent(args.agent)) {
     return undefined
   }
-  if (args.agent === 'grok' && args.nativeChatTranscriptIsLocalReadable !== true) {
+  if (
+    nativeChatAgentRequiresLocalTranscript(args.agent) &&
+    args.nativeChatTranscriptIsLocalReadable !== true
+  ) {
     return undefined
   }
   if (args.promptDelivery === 'draft') {

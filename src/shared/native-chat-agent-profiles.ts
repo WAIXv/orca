@@ -28,6 +28,16 @@ const NATIVE_CHAT_AGENT_PROFILES: Partial<Record<AgentType, NativeChatAgentProfi
     skillPrefix: '/',
     groupedSlash: true,
     skillSourceOwner: 'grok'
+  },
+  pi: {
+    skillPrefix: '/',
+    groupedSlash: true,
+    skillSourceOwner: 'pi'
+  },
+  omp: {
+    skillPrefix: '/',
+    groupedSlash: true,
+    skillSourceOwner: 'omp'
   }
 }
 

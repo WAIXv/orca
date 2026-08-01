@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { translate } from '@/i18n/i18n'
 import {
+  isReasoningTextBlock,
   isToolCallBlock,
   isToolResultBlock,
   type NativeChatBlock
@@ -33,7 +34,11 @@ function ToolLine({ block }: { block: NativeChatBlock }): React.JSX.Element | nu
   // Full, formatted input shown when a diff-less tool call is expanded.
   let detail: string | null = null
 
-  if (isToolCallBlock(block)) {
+  if (isReasoningTextBlock(block)) {
+    name = translate('components.native-chat.composer.thinking', 'Thinking')
+    preview = block.text.split('\n')[0]?.slice(0, 80) ?? ''
+    body = { output: block.text }
+  } else if (isToolCallBlock(block)) {
     name = block.name
     preview = summarizeToolInput(block.input)
     diff = diffFromToolCall(block.name, block.input)
@@ -127,13 +132,23 @@ export function NativeChatToolRun({
   // Re-sync when the global toolbar toggle flips.
   useEffect(() => setOpen(expandSignal), [expandSignal])
 
-  const callCount = countToolCalls(blocks) || blocks.length
+  const toolCallCount = countToolCalls(blocks)
+  const toolActivityCount =
+    toolCallCount ||
+    blocks.filter((block) => isToolCallBlock(block) || isToolResultBlock(block)).length
   const summary = summarizeToolRun(blocks)
   const fallbackLabel = translate(
-    callCount === 1 ? 'components.native-chat.tool.countOne' : 'components.native-chat.tool.countN',
-    callCount === 1 ? '1 tool call' : `${callCount} tool calls`,
-    { count: callCount }
+    toolActivityCount === 1
+      ? 'components.native-chat.tool.countOne'
+      : 'components.native-chat.tool.countN',
+    toolActivityCount === 1 ? '1 tool call' : `${toolActivityCount} tool calls`,
+    { count: toolActivityCount }
   )
+  const label =
+    summary ||
+    (toolActivityCount > 0
+      ? fallbackLabel
+      : translate('components.native-chat.composer.thinking', 'Thinking'))
 
   return (
     // Extra top margin sets the tool run apart from the assistant prose above it
@@ -144,11 +159,13 @@ export function NativeChatToolRun({
         onClick={() => setOpen((v) => !v)}
         className="group flex w-full items-center gap-1.5 py-0.5 text-left"
       >
-        <span className="shrink-0 font-mono text-[11px] font-bold text-muted-foreground transition-colors group-hover:text-foreground/80">
-          {callCount}×
-        </span>
+        {toolActivityCount > 0 ? (
+          <span className="shrink-0 font-mono text-[11px] font-bold text-muted-foreground transition-colors group-hover:text-foreground/80">
+            {toolActivityCount}×
+          </span>
+        ) : null}
         <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground transition-colors group-hover:text-foreground/80">
-          {summary || fallbackLabel}
+          {label}
         </span>
         {/* Chevron on the right, revealed on hover when collapsed and pointing
             down when open — matches Codex's tool-run disclosure. */}
